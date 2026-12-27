@@ -8,6 +8,16 @@ final class SearchViewModel: ObservableObject {
     @Published var playlists: [Playlist] = []
     @Published var isLoading = false
     @Published var message: String?
+    /// 搜索历史（最多 12 条，最近的在前面）
+    @Published var history: [String] = []
+    /// 每个音源这次返回了多少条，用于排查「为什么搜不到」
+    @Published var sourceStats: [(name: String, count: Int, ok: Bool)] = []
+
+    private static let historyKey = "vyrbe.search.history"
+
+    init() {
+        history = UserDefaults.standard.stringArray(forKey: SearchViewModel.historyKey) ?? []
+    }
 
     private var task: Task<Void, Never>?
     private var debounceTask: Task<Void, Never>?
@@ -53,6 +63,7 @@ final class SearchViewModel: ObservableObject {
             var collectedSongs: [Song] = []
             var collectedPlaylists: [Playlist] = []
             var failed: [String] = []
+            var counts: [String: Int] = [:]
             await withTaskGroup(of: (String, [Song], [Playlist], Bool).self) { group in
                 for source in sources {
                     group.addTask {
@@ -76,17 +87,22 @@ final class SearchViewModel: ObservableObject {
                     collectedSongs.append(contentsOf: result.1)
                     collectedPlaylists.append(contentsOf: result.2)
                     if !result.3 { failed.append(result.0) }
+                    counts[result.0, default: 0] += result.1.count + result.2.count
                 }
             }
             guard !Task.isCancelled else { return }
             songs = collectedSongs
             playlists = collectedPlaylists
             isLoading = false
+            sourceStats = sources.map { source in
+                (source.name, counts[source.name] ?? 0, !failed.contains(source.name))
+            }
             if songs.isEmpty && playlists.isEmpty {
                 if failed.count == sources.count {
-                    message = "所有音源都请求失败（\(failed.joined(separator: "、"))），可能是网络问题或接口变动"
+                    message = "所有音源都请求失败（\(failed.joined(separator: "、"))），检查一下网络"
                 } else {
-                    message = "没有找到相关结果，换个关键词试试"
+                    let detail = sourceStats.map { "\($0.name) \($0.ok ? "\($0.count) 条" : "失败")" }.joined(separator: "、")
+                    message = "没有找到相关结果（\(detail)）。这几个接口对海外网络经常返回空，人在境外建议挂回国内网络再搜。"
                 }
             } else if !failed.isEmpty {
                 message = "部分音源请求失败：\(failed.joined(separator: "、"))"
@@ -94,6 +110,37 @@ final class SearchViewModel: ObservableObject {
                 message = nil
             }
         }
+    }
+
+    /// 点历史或按键盘搜索键时调用：记历史 + 立刻搜索
+    func submit() {
+        recordHistory(keyword)
+        search()
+    }
+
+    func setKeyword(_ text: String) {
+        keyword = text
+        recordHistory(text)
+        search()
+    }
+
+    private func recordHistory(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        var list = history.filter { $0 != trimmed }
+        list.insert(trimmed, at: 0)
+        history = Array(list.prefix(12))
+        UserDefaults.standard.set(history, forKey: SearchViewModel.historyKey)
+    }
+
+    func clearHistory() {
+        history = []
+        UserDefaults.standard.removeObject(forKey: SearchViewModel.historyKey)
+    }
+
+    func removeHistory(_ text: String) {
+        history.removeAll { $0 == text }
+        UserDefaults.standard.set(history, forKey: SearchViewModel.historyKey)
     }
 
     func cancel() {

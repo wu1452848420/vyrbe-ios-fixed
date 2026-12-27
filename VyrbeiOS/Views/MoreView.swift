@@ -628,6 +628,15 @@ struct LXScriptsView: View {
                     Label("从文件导入（.js / .json / .txt）", systemImage: "doc.badge.plus")
                 }
                 Button {
+                    Task {
+                        importing = true
+                        status = await store.scanDocumentsFolder()
+                        importing = false
+                    }
+                } label: {
+                    Label("扫描「文件」里的 today 文件夹", systemImage: "folder.badge.questionmark")
+                }
+                Button {
                     pastedCode = ""
                     panel = .paste
                 } label: {
@@ -700,7 +709,8 @@ struct LXScriptsView: View {
             }
         }
         .navigationTitle("音源脚本")
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+        .listRowSeparator(.hidden)
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: importTypes, allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
                 importing = true
@@ -804,6 +814,13 @@ struct LXScriptsView: View {
                 }
             }
         }
+    }
+
+    private var importTypes: [UTType] {
+        var types: [UTType] = []
+        if let js = UTType(filenameExtension: "js") { types.append(js) }
+        types.append(contentsOf: [.json, .plainText, .text, .sourceCode, .data])
+        return types
     }
 
     private func subtitle(_ script: LXScript) -> String {

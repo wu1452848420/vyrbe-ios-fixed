@@ -13,9 +13,43 @@ struct SearchView: View {
                 if let msg = vm.message { Text(msg).foregroundStyle(.secondary) }
 
                 if vm.keyword.trimmingCharacters(in: .whitespaces).isEmpty && !vm.isLoading {
-                    Text("输入歌手、歌曲名或关键词，停顿一下就会自动搜索。结果来自「我的 → 播放源管理」中已开启的音源。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    if vm.history.isEmpty {
+                        Text("输入歌手、歌曲名或关键词，停顿一下就会自动搜索。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Section {
+                            ForEach(vm.history, id: \.self) { word in
+                                Button {
+                                    vm.setKeyword(word)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "clock.arrow.circlepath")
+                                            .foregroundStyle(.secondary)
+                                        Text(word).foregroundStyle(.primary)
+                                        Spacer()
+                                        Image(systemName: "arrow.up.left")
+                                            .font(.caption)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .onDelete { indexSet in
+                                for index in indexSet {
+                                    vm.removeHistory(vm.history[index])
+                                }
+                            }
+                        } header: {
+                            HStack {
+                                Text("最近搜索")
+                                Spacer()
+                                Button("清空") { vm.clearHistory() }
+                                    .font(.footnote)
+                                    .textCase(nil)
+                            }
+                        }
+                    }
                 }
 
                 if !vm.songs.isEmpty {
@@ -36,9 +70,10 @@ struct SearchView: View {
                 }
             }
             .listStyle(.plain)
+            .listRowSeparator(.hidden)
             .navigationTitle("搜索")
             .searchable(text: $vm.keyword, prompt: "歌曲、歌单、歌手")
-            .onSubmit(of: .search) { vm.search() }
+            .onSubmit(of: .search) { vm.submit() }
             .onChange(of: vm.keyword) { _, _ in vm.scheduleSearch() }
             .navigationDestination(for: Playlist.self) { pl in
                 PlaylistDetailView(playlist: pl)

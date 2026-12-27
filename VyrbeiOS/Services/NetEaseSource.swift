@@ -30,11 +30,16 @@ struct NetEaseSource: MusicSource {
 
     func searchSongs(_ keyword: String) async throws -> [Song] {
         let q = NetworkClient.query(["s": keyword, "type": 1, "offset": 0, "limit": 40])
-        guard let url = URL(string: "\(base)/api/search/get/web?\(q)") else { return [] }
-        let json = try await NetworkClient.json(url)
-        guard let result = json["result"] as? [String: Any],
-              let list = result["songs"] as? [[String: Any]] else { return [] }
-        return list.compactMap { makeSong($0) }
+        // 主域名拿不到结果时换备用域名再试一次（部分网络/地区只放通其一）
+        for host in [base, "https://interface.music.163.com", "https://interface3.music.163.com"] {
+            guard let url = URL(string: "\(host)/api/search/get/web?\(q)") else { continue }
+            guard let json = try? await NetworkClient.json(url),
+                  let result = json["result"] as? [String: Any],
+                  let list = result["songs"] as? [[String: Any]],
+                  !list.isEmpty else { continue }
+            return list.compactMap { makeSong($0) }
+        }
+        return []
     }
 
     func searchPlaylists(_ keyword: String) async throws -> [Playlist] {

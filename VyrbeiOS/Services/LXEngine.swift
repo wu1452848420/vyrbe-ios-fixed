@@ -178,6 +178,32 @@ final class LXScriptStore: ObservableObject {
         lastMessage = result
     }
 
+    /// 扫描 App 自己的 Documents 目录（在「文件」App 里显示为「我的 iPhone → today」）
+    func scanDocumentsFolder() async -> String {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let items = (try? FileManager.default.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil)) ?? []
+        let candidates = items.filter {
+            !$0.hasDirectoryPath && ["js", "json", "txt"].contains($0.pathExtension.lowercased())
+        }
+        guard !candidates.isEmpty else {
+            return "「文件 → 我的 iPhone → today」里没有 .js / .json 文件。把脚本拷进那个文件夹，再点这个按钮。"
+        }
+        var imported = 0
+        var duplicated = 0
+        var failed: [String] = []
+        for url in candidates {
+            await importFile(url)
+            let message = lastMessage ?? ""
+            if message.hasPrefix("已导入") { imported += 1 }
+            else if message.contains("相同") { duplicated += 1 }
+            else { failed.append("\(url.lastPathComponent)：\(message)") }
+        }
+        var parts: [String] = ["导入 \(imported) 个"]
+        if duplicated > 0 { parts.append("重复 \(duplicated) 个") }
+        if !failed.isEmpty { parts.append("失败 \(failed.joined(separator: "；"))") }
+        return parts.joined(separator: "，")
+    }
+
     /// 解析 JSON 音源文件
     /// 支持三种形态：
     /// 1. [{ "name": "...", "url": "https://.../script.js" }]      订阅清单
