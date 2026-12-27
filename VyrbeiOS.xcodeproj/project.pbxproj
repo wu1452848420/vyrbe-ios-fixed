@@ -27,7 +27,8 @@
 		381DADC29A0240279FEBBC67 /* in Sources */ = {isa = PBXBuildFile; fileRef = 6FDF0A7D2D7A4AD88950B401 /* in Sources */; };
 		74E21F72C3D24D40A91EADE4 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 82A063921CA3447EB1D8BA90 /* Assets.xcassets */; };
 		376750872CF8483583730988 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D255BF3F25F7432A92805B34 /* Theme.swift */; };
-		/* End PBXBuildFile section */
+				AA11BB22CC33DD44EE55FF01 /* LXEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11BB22CC33DD44EE55FF02 /* LXEngine.swift */; };
+/* End PBXBuildFile section */
 
 		/* Begin PBXFileReference section */
 		57F7A09494A14FD6BCB890D0 /* VyrbeiOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VyrbeiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -52,7 +53,8 @@
 		82A063921CA3447EB1D8BA90 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B0F30C031F9A465982A93695 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		D255BF3F25F7432A92805B34 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
-		/* End PBXFileReference section */
+				AA11BB22CC33DD44EE55FF02 /* LXEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LXEngine.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
 
 		/* Begin PBXFrameworksBuildPhase section */
 		51C4B12248C24836A85850E9 /* Frameworks */ = {
@@ -98,6 +100,7 @@
 				E5DA21D14C6E48699242D641 /* "NetworkClient.swift" */,
 				0322E62221B14CA195492CE8 /* "OtherSources.swift" */,
 				A1E97D4D8E2E49C480CD4308 /* "SourceRegistry.swift" */,
+				AA11BB22CC33DD44EE55FF02 /* LXEngine.swift */,
 			);
 			name = "Services";
 			path = Services;
@@ -212,6 +215,7 @@
 				E54172F8D90B48079598F8E9 /* "NetworkClient.swift" in Sources */,
 				790308EE62CE497E970E7029 /* "OtherSources.swift" in Sources */,
 				E9609576277C49489010DE95 /* "SourceRegistry.swift" in Sources */,
+				AA11BB22CC33DD44EE55FF01 /* LXEngine.swift in Sources */,
 				5F62CE09200344BF991EB5AC /* "LibraryViewModel.swift" in Sources */,
 				9BC4BB5B57104926BD4BFD8E /* "SearchViewModel.swift" in Sources */,
 				452EFC828D1C41BBAF962CB5 /* "DiscoverView.swift" in Sources */,

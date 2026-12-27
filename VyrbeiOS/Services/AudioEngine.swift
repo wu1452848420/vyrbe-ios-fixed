@@ -200,12 +200,8 @@ final class AudioEngine: ObservableObject {
         guard let song = currentSong else { return }
         error = nil
         do {
-            guard let source = SourceRegistry.shared.source(for: song) else {
-                error = "音源未启用"
-                return
-            }
-            guard let url = try await source.playURL(for: song) else {
-                error = "\(source.name) 未返回播放地址"
+            guard let url = await resolvePlaybackURL(song) else {
+                error = "没拿到播放地址：内置接口和已启用的音源脚本都没解析出来。可以在「我的 → 播放源 → 音源脚本」里导入一个脚本再试。"
                 return
             }
             player?.pause()
@@ -215,11 +211,24 @@ final class AudioEngine: ObservableObject {
             player?.play()
             isPlaying = true
             duration = song.duration
-            lyrics = (try? await source.lyric(for: song)) ?? []
+            if let source = SourceRegistry.shared.source(for: song) {
+                lyrics = (try? await source.lyric(for: song)) ?? []
+            } else {
+                lyrics = []
+            }
             recordPlay(song)
         } catch {
             self.error = "播放失败：\(error.localizedDescription)"
         }
+    }
+
+    /// 先走内置接口，不通再交给已启用的音源脚本（LX 自定义源）
+    private func resolvePlaybackURL(_ song: Song) async -> URL? {
+        if let source = SourceRegistry.shared.source(for: song),
+           let url = try? await source.playURL(for: song) {
+            return url
+        }
+        return await LXScriptStore.shared.resolveURL(for: song)
     }
 }
 

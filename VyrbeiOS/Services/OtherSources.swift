@@ -31,7 +31,9 @@ struct QQSource: MusicSource {
                 coverURL: album?["mid"].map { "https://y.gtimg.cn/music/photo_new/T002R500x500M000\($0).jpg" },
                 source: .qq,
                 sourceSongID: mid,
-                duration: item["interval"] as? Double ?? 0
+                duration: item["interval"] as? Double ?? 0,
+                customSourceID: nil,
+                extra: ["strMediaMid": (item["strMediaMid"] as? String) ?? (item["media_mid"] as? String) ?? mid]
             )
         }
     }
@@ -71,7 +73,9 @@ struct QQSource: MusicSource {
                 coverURL: album?["mid"].map { "https://y.gtimg.cn/music/photo_new/T002R500x500M000\($0).jpg" },
                 source: .qq,
                 sourceSongID: mid,
-                duration: item["interval"] as? Double ?? 0
+                duration: item["interval"] as? Double ?? 0,
+                customSourceID: nil,
+                extra: ["strMediaMid": (item["strMediaMid"] as? String) ?? (item["media_mid"] as? String) ?? mid]
             )
         }
     }
@@ -114,18 +118,79 @@ struct KuwoSource: MusicSource {
     }
 }
 
-/// 咪咕音乐音源（搜索与榜单用官方 H5 接口）
+/// 咪咕音乐音源（官方 App 接口，搜索 + 128k/320k/无损播放地址）
 struct MiguSource: MusicSource {
     let id: SourceID = .migu
     let name = "咪咕音乐"
 
-    func searchSongs(_ keyword: String) async throws -> [Song] {
-        // 咪咕接口需要时间戳签名，当前环境返回「服务器访问用户过多」，暂不返回数据
-        return []
+    private let headers = [
+        "User-Agent": "okhttp/3.12.12",
+        "channel": "014000D"
+    ]
+
+    private func text(_ value: Any?) -> String? {
+        if let s = value as? String, !s.isEmpty { return s }
+        if let n = value as? NSNumber { return n.stringValue }
+        return nil
     }
 
-    func rankings() async throws -> [Ranking] {
-        // 同上，需要签名头，暂不提供榜单
-        return []
+    func searchSongs(_ keyword: String) async throws -> [Song] {
+        let switchJSON = #"{"song":1,"album":0,"singer":0,"tagSong":0,"mvSong":0,"bestShow":0,"songList":0}"#
+        let q = NetworkClient.query([
+            "text": keyword, "pageNo": 1, "pageSize": 40,
+            "isCorrect": 1, "isFromPage": 1, "sort": 1,
+            "searchSwitch": switchJSON
+        ])
+        guard let url = URL(string: "https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/search_all.do?\(q)") else { return [] }
+        let json = try await NetworkClient.json(url, headers: headers)
+        guard let result = json["songResultData"] as? [String: Any],
+              let list = result["result"] as? [[String: Any]] else { return [] }
+        return list.compactMap { item -> Song? in
+            guard let sid = text(item["id"]) else { return nil }
+            let singers = item["singers"] as? [[String: Any]]
+            let albums = item["albums"] as? [[String: Any]]
+            var cover: String?
+            if let images = item["imgItems"] as? [[String: Any]], let first = images.first {
+                cover = (first["img"] as? String)?.replacingOccurrences(of: "{size}", with: "500")
+            }
+            var extra: [String: String] = [:]
+            if let copyright = text(item["copyrightId"]) { extra["copyrightId"] = copyright }
+            if let content = text(item["contentId"]) { extra["contentId"] = content }
+            if let albumID = text(albums?.first?["id"]) { extra["albumId"] = albumID }
+            let rates = (item["newRateFormats"] as? [[String: Any]] ?? []).compactMap { $0["formatType"] as? String }
+            if !rates.isEmpty { extra["rateFormats"] = rates.joined(separator: ",") }
+            return Song(
+                id: "migu_\(sid)",
+                title: text(item["name"]) ?? "未知歌曲",
+                artist: text(singers?.first?["name"]) ?? "未知歌手",
+                album: text(albums?.first?["name"]) ?? "",
+                coverURL: cover,
+                source: .migu,
+                sourceSongID: sid,
+                duration: 0,
+                customSourceID: nil,
+                extra: extra
+            )
+        }
     }
+
+    func playURL(for song: Song) async throws -> URL? {
+        // 咪咕优先级：无损 → 高品质 → 标准；没版权的一律回落标准
+        for flag in ["SQ", "HQ", "PQ"] {
+            let q = NetworkClient.query([
+                "netType": "01", "resourceType": "2",
+                "songId": song.sourceSongID, "toneFlag": flag
+            ])
+            guard let url = URL(string: "https://app.c.nf.migu.cn/MIGUM2.0/strategy/listen-url/v2.4?\(q)") else { continue }
+            guard let json = try? await NetworkClient.json(url, headers: headers) else { continue }
+            if let data = json["data"] as? [String: Any],
+               let link = data["url"] as? String,
+               link.hasPrefix("http"),
+               let target = URL(string: link) {
+                return target
+            }
+        }
+        return nil
+    }
+
 }

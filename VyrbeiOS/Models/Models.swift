@@ -31,6 +31,8 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     var duration: TimeInterval = 0
     /// 自定义音源时，记录所属自定义配置的 id
     var customSourceID: String? = nil
+    /// 平台额外字段（如咪咕的 copyrightId、酷狗的 AlbumID），用于换取播放地址
+    var extra: [String: String]? = nil
 
     static func == (lhs: Song, rhs: Song) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }

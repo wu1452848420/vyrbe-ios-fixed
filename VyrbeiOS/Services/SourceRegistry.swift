@@ -21,15 +21,15 @@ final class SourceRegistry: ObservableObject {
         .kuwo: KuwoSource()
     ]
 
-    /// 默认启用的音源：酷我、咪咕接口已失效，默认关闭
-    private static let defaultSources: Set<SourceID> = [.netease, .kugou, .qq]
+    /// 默认启用的音源：酷我接口仍失效，默认关闭
+    private static let defaultSources: Set<SourceID> = [.netease, .kugou, .qq, .migu]
     private static let customsKey = "vyrbe.customs"
     private static let sourcesKey = "vyrbe.sources"
 
     private init() {
         // v2：首次启动新版时重置为可用音源，避免旧版本残留的失效音源拖慢首页
-        if UserDefaults.standard.string(forKey: "vyrbe.sources.version") != "2" {
-            UserDefaults.standard.set("2", forKey: "vyrbe.sources.version")
+        if UserDefaults.standard.string(forKey: "vyrbe.sources.version") != "3" {
+            UserDefaults.standard.set("3", forKey: "vyrbe.sources.version")
             UserDefaults.standard.set(SourceRegistry.defaultSources.map { $0.rawValue }.sorted(),
                                       forKey: SourceRegistry.sourcesKey)
             self.enabled = SourceRegistry.defaultSources

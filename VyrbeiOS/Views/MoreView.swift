@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import UIKit
 
 struct MoreView: View {
@@ -466,7 +467,19 @@ struct SourcesView: View {
             } header: {
                 Text("内置音源")
             } footer: {
-                Text("至少保留一个。酷我、咪咕官方接口已停用，开启也不会有内容。")
+                Text("至少保留一个。咪咕已恢复搜索与 128k 播放；开启音源脚本后，酷狗、QQ、咪咕、酷我的播放地址都能解析出来。")
+            }
+
+            Section {
+                NavigationLink {
+                    LXScriptsView()
+                } label: {
+                    Label("音源脚本（订阅 / 导入）", systemImage: "curlybraces")
+                }
+            } header: {
+                Text("音源脚本")
+            } footer: {
+                Text("支持落雪音乐（LX Music）格式的自定义源：填订阅链接可自动拉取并更新，也能导入 .js 脚本或 JSON 音源清单。脚本负责把歌换成真实播放地址，酷狗、QQ、咪咕、酷我都能吃到。")
             }
 
             Section {
@@ -578,6 +591,178 @@ struct CustomSourceEditView: View {
             registry.updateCustom(config)
         }
         dismiss()
+    }
+}
+
+// MARK: - 音源脚本
+
+struct LXScriptsView: View {
+    @EnvironmentObject var settings: AppSettings
+    @ObservedObject private var store = LXScriptStore.shared
+
+    @State private var showSubscribe = false
+    @State private var showPaste = false
+    @State private var showImporter = false
+    @State private var subscribeURL = ""
+    @State private var pastedCode = ""
+    @State private var status: String?
+
+    var body: some View {
+        List {
+            Section {
+                Button {
+                    subscribeURL = ""
+                    showSubscribe = true
+                } label: {
+                    Label("添加订阅链接", systemImage: "link.badge.plus")
+                }
+                Button {
+                    showImporter = true
+                } label: {
+                    Label("从文件导入（.js / .json）", systemImage: "doc.badge.plus")
+                }
+                Button {
+                    pastedCode = ""
+                    showPaste = true
+                } label: {
+                    Label("粘贴脚本内容", systemImage: "doc.on.clipboard")
+                }
+            } header: {
+                Text("导入")
+            } footer: {
+                Text("订阅地址一般是形如 https://xxx/script 的链接，返回内容就是一段 JS。JSON 文件里可以写 [{ \"name\": \"音源名\", \"url\": \"脚本地址\" }]，也可以直接内嵌 rawScript。")
+            }
+
+            Section {
+                if store.scripts.isEmpty {
+                    Text("还没有导入脚本。").font(.footnote).foregroundStyle(.secondary)
+                }
+                ForEach(store.scripts) { script in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle(isOn: Binding(
+                            get: { script.enabled },
+                            set: { _ in store.toggle(script) }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(script.name)
+                                Text(subtitle(script))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        if script.isSubscription {
+                            Button("检查更新") {
+                                Task {
+                                    await store.update(script)
+                                    status = store.lastMessage
+                                }
+                            }
+                            .font(.footnote)
+                        }
+                    }
+                }
+                .onDelete { indexSet in
+                    for index in indexSet {
+                        store.delete(store.scripts[index])
+                    }
+                }
+            } header: {
+                Text("已导入（\(store.scripts.count)）")
+            } footer: {
+                if let message = status ?? store.lastMessage {
+                    Text(message)
+                }
+                Text("播放顺序：先走内置接口，取不到地址时按上面的开关顺序问脚本。AES/RSA 加密的脚本目前会提示不支持。")
+            }
+        }
+        .navigationTitle("音源脚本")
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls):
+                Task {
+                    for url in urls {
+                        await store.importFile(url)
+                    }
+                    status = store.lastMessage
+                }
+            case .failure(let error):
+                status = "选择文件失败：\(error.localizedDescription)"
+            }
+        }
+        .sheet(isPresented: $showSubscribe) {
+            NavigationStack {
+                Form {
+                    Section {
+                        TextField("https://example.com/script", text: $subscribeURL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                            .keyboardType(.URL)
+                    } header: {
+                        Text("订阅链接")
+                    } footer: {
+                        Text("会立刻拉取一次，之后可以随时点「检查更新」。")
+                    }
+                    Section {
+                        Button("添加") {
+                            let target = subscribeURL
+                            showSubscribe = false
+                            Task {
+                                await store.addSubscription(target)
+                                status = store.lastMessage
+                            }
+                        }
+                        .disabled(subscribeURL.isEmpty)
+                    }
+                }
+                .navigationTitle("添加订阅")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { showSubscribe = false }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showPaste) {
+            NavigationStack {
+                Form {
+                    Section {
+                        TextEditor(text: $pastedCode)
+                            .frame(minHeight: 240)
+                            .font(.caption.monospaced())
+                    } header: {
+                        Text("脚本内容")
+                    }
+                    Section {
+                        Button("导入") {
+                            let code = pastedCode
+                            showPaste = false
+                            do {
+                                let script = try store.addScript(code: code, fallbackName: "粘贴的音源")
+                                status = "已导入：\(script.name)"
+                            } catch {
+                                status = (error as? LXError)?.message ?? "导入失败"
+                            }
+                        }
+                        .disabled(pastedCode.count < 50)
+                    }
+                }
+                .navigationTitle("粘贴脚本")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { showPaste = false }
+                    }
+                }
+            }
+        }
+    }
+
+    private func subtitle(_ script: LXScript) -> String {
+        var parts: [String] = []
+        if !script.version.isEmpty { parts.append("v\(script.version)") }
+        if !script.author.isEmpty { parts.append(script.author) }
+        parts.append(script.isSubscription ? "订阅" : "本地导入")
+        parts.append(script.enabled ? "已启用" : "已关闭")
+        return parts.joined(separator: " · ")
     }
 }
 

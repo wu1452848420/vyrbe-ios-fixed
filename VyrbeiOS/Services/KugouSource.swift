@@ -25,7 +25,9 @@ struct KugouSource: MusicSource {
                 coverURL: item["AlbumPic"] as? String,
                 source: .kugou,
                 sourceSongID: sid,
-                duration: item["Duration"] as? Double ?? 0
+                duration: item["Duration"] as? Double ?? 0,
+                customSourceID: nil,
+                extra: item["AlbumID"].map { ["albumId": "\($0)"] }
             )
         }
     }
