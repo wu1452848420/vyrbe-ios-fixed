@@ -278,6 +278,34 @@ final class LXScriptStore: ObservableObject {
         return nil
     }
 
+    /// 自检：用一首公开歌曲试跑脚本，方便判断脚本本身是否可用
+    func selfTest(_ script: LXScript) async -> String {
+        guard let code = self.code(for: script) else { return "脚本文件丢失，请重新导入" }
+        let runtime: LXRuntime
+        if let cached = runtimes[script.id] {
+            runtime = cached
+        } else {
+            runtime = LXRuntime(code: code, name: script.name)
+            runtimes[script.id] = runtime
+        }
+        if let error = runtime.loadError { return "加载失败：\(error)" }
+        let info: [String: Any] = [
+            "songmid": "3790007",
+            "copyrightId": "60054701923",
+            "name": "晴天",
+            "singer": "周杰伦",
+            "albumName": "叶惠美",
+            "interval": "04:29",
+            "source": "mg"
+        ]
+        for type in LXScriptStore.qualityChain {
+            if let url = await runtime.musicURL(source: "mg", type: type, info: info) {
+                return "自检通过（\(type)）：\(String(url.prefix(48)))…"
+            }
+        }
+        return "自检失败：脚本没有返回可用地址"
+    }
+
     // MARK: 工具
 
     static let qualityChain = ["320k", "128k"]

@@ -650,15 +650,22 @@ struct LXScriptsView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        if script.isSubscription {
-                            Button("检查更新") {
-                                Task {
-                                    await store.update(script)
-                                    status = store.lastMessage
-                                }
+                        HStack(spacing: 16) {
+                            Button("自检") {
+                                Task { status = await store.selfTest(script) }
                             }
                             .font(.footnote)
+                            if script.isSubscription {
+                                Button("检查更新") {
+                                    Task {
+                                        await store.update(script)
+                                        status = store.lastMessage
+                                    }
+                                }
+                                .font(.footnote)
+                            }
                         }
+                        .buttonStyle(.borderless)
                     }
                 }
                 .onDelete { indexSet in
