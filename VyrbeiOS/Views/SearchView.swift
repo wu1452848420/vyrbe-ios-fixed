@@ -12,6 +12,12 @@ struct SearchView: View {
                 }
                 if let msg = vm.message { Text(msg).foregroundStyle(.secondary) }
 
+                if vm.keyword.trimmingCharacters(in: .whitespaces).isEmpty && !vm.isLoading {
+                    Text("输入歌手、歌曲名或关键词，停顿一下就会自动搜索。结果来自「我的 → 播放源管理」中已开启的音源。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 if !vm.songs.isEmpty {
                     Section("歌曲") {
                         ForEach(vm.songs) { song in
@@ -32,10 +38,8 @@ struct SearchView: View {
             .listStyle(.plain)
             .navigationTitle("搜索")
             .searchable(text: $vm.keyword, prompt: "歌曲、歌单、歌手")
-            .onSubmit { vm.search() }
-            .onChange(of: vm.keyword) { old, new in
-                if new.isEmpty { vm.cancel() }
-            }
+            .onSubmit(of: .search) { vm.search() }
+            .onChange(of: vm.keyword) { _, _ in vm.scheduleSearch() }
             .navigationDestination(for: Playlist.self) { pl in
                 PlaylistDetailView(playlist: pl)
             }
