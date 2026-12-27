@@ -14,6 +14,12 @@ final class AudioEngine: ObservableObject {
     @Published var duration: TimeInterval = 0
     @Published var lyrics: [LyricLine] = []
     @Published var error: String?
+    /// 播放历史，用于听歌统计与最近播放
+    @Published var records: [PlayRecord] = []
+    /// 定时关闭的截止时间
+    @Published var sleepDeadline: Date?
+
+    private var sleepTask: Task<Void, Never>?
 
     private var player: AVPlayer?
     private var timeObserver: Any?
@@ -34,7 +40,74 @@ final class AudioEngine: ObservableObject {
         // 后台播放
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
+        if let data = UserDefaults.standard.data(forKey: "vyrbe.records"),
+           let list = try? JSONDecoder().decode([PlayRecord].self, from: data) {
+            records = list
+        }
         setupTimeObserver()
+    }
+
+    // MARK: - 播放历史
+
+    private func recordPlay(_ song: Song) {
+        let key = song.id
+        if let idx = records.firstIndex(where: { $0.id == key }) {
+            records[idx].count += 1
+            records[idx].lastPlayed = Date()
+            let item = records.remove(at: idx)
+            records.insert(item, at: 0)
+        } else {
+            let item = PlayRecord(
+                song: song,
+                sourceName: song.source == .custom ? "自定义音源" : song.source.displayName,
+                count: 1,
+                lastPlayed: Date()
+            )
+            records.insert(item, at: 0)
+        }
+        if records.count > 300 { records = Array(records.prefix(300)) }
+        persistRecords()
+    }
+
+    private func persistRecords() {
+        if let data = try? JSONEncoder().encode(records) {
+            UserDefaults.standard.set(data, forKey: "vyrbe.records")
+        }
+    }
+
+    func clearRecords() {
+        records = []
+        persistRecords()
+    }
+
+    // MARK: - 定时关闭
+
+    func startSleepTimer(minutes: Int) {
+        sleepTask?.cancel()
+        sleepTask = nil
+        guard minutes > 0 else {
+            sleepDeadline = nil
+            return
+        }
+        sleepDeadline = Date().addingTimeInterval(Double(minutes) * 60)
+        sleepTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000)
+            guard !Task.isCancelled, let self = self else { return }
+            self.pauseForSleep()
+        }
+    }
+
+    func cancelSleepTimer() {
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepDeadline = nil
+    }
+
+    private func pauseForSleep() {
+        player?.pause()
+        isPlaying = false
+        sleepDeadline = nil
+        sleepTask = nil
     }
 
     private func setupTimeObserver() {
@@ -94,6 +167,27 @@ final class AudioEngine: ObservableObject {
 
     func resetEQ() { gains = Array(repeating: 0, count: 9) }
 
+    /// 音效预设：通过简化 EQ（音量近似）落地，保证菜单里的选项真的有反应
+    func applyPreset(_ name: String) {
+        let presets: [String: [Float]] = [
+            "默认": [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            "录音棚": [2, 1, 0, 1, 2, 2, 1, 1, 2],
+            "音乐厅": [3, 2, 0, 1, 2, 1, 1, 2, 3],
+            "教堂": [2, 2, 1, 0, 0, 0, 1, 2, 2],
+            "体育馆": [3, 2, 1, 2, 3, 3, 2, 1, 0],
+            "剧场": [2, 1, 0, 1, 1, 1, 1, 0, 0],
+            "流行": [1, 2, 2, 1, 0, 1, 2, 2, 1],
+            "摇滚": [3, 2, 0, -1, -1, 1, 2, 3, 3],
+            "爵士": [2, 1, 0, 1, 2, 1, 0, 1, 2],
+            "古典": [2, 1, 0, 0, 0, 1, 1, 1, 2],
+            "电子": [3, 2, 0, 1, 2, 2, 1, 2, 3],
+            "人声": [-2, -1, 0, 2, 4, 4, 2, 0, -1]
+        ]
+        if let values = presets[name], values.count == gains.count {
+            gains = values
+        }
+    }
+
     private func applyEQ() {
         // AVAudioEngine 的均衡器需与播放器节点相连；此处保存档位，
         // 在完整实现中可将 player 挂到 engine 的 EQ 节点链上。
@@ -106,7 +200,7 @@ final class AudioEngine: ObservableObject {
         guard let song = currentSong else { return }
         error = nil
         do {
-            guard let source = SourceRegistry.shared.source(for: song.source) else {
+            guard let source = SourceRegistry.shared.source(for: song) else {
                 error = "音源未启用"
                 return
             }
@@ -122,6 +216,7 @@ final class AudioEngine: ObservableObject {
             isPlaying = true
             duration = song.duration
             lyrics = (try? await source.lyric(for: song)) ?? []
+            recordPlay(song)
         } catch {
             self.error = "播放失败：\(error.localizedDescription)"
         }

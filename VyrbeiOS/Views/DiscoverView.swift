@@ -98,9 +98,12 @@ struct DiscoverView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Label("播放源", systemImage: "slider.horizontal.3")
-                        .font(.caption).foregroundStyle(settings.theme.primary)
-                        .onTapGesture { }
+                    NavigationLink {
+                        SourcesView()
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .foregroundStyle(settings.theme.primary)
+                    }
                 }
             }
             .navigationDestination(for: String.self) { value in

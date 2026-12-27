@@ -3,6 +3,7 @@ import SwiftUI
 struct PlayerView: View {
     @EnvironmentObject var player: AudioEngine
     @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var library: LibraryViewModel
     @Environment(\.dismiss) var dismiss
     @State private var tab: Int = 0  // 0 封面 1 歌词 2 调音
     @State private var showQueue = false
@@ -11,6 +12,11 @@ struct PlayerView: View {
 
     private let effects = ["默认", "录音棚", "音乐厅", "教堂", "体育馆", "剧场", "流行", "摇滚", "爵士", "古典", "电子", "人声"]
     private let sleepOptions = [0, 15, 30, 45, 60, 90]
+
+    private var isCurrentFavorite: Bool {
+        guard let song = player.currentSong else { return false }
+        return library.isFavorite(song)
+    }
 
     var body: some View {
         ZStack {
@@ -33,6 +39,13 @@ struct PlayerView: View {
                             .font(.caption2).foregroundColor(.white.opacity(0.5))
                     }
                     Spacer()
+                    Button {
+                        if let song = player.currentSong { library.toggleFavorite(song) }
+                    } label: {
+                        Image(systemName: isCurrentFavorite ? "heart.fill" : "heart")
+                            .font(.title3)
+                            .foregroundColor(isCurrentFavorite ? .pink : .white)
+                    }
                     Button { showQueue = true } label: {
                         Image(systemName: "list.bullet").font(.title3).foregroundColor(.white)
                     }
@@ -105,7 +118,10 @@ struct PlayerView: View {
                 HStack(spacing: 0) {
                     Menu {
                         ForEach(effects, id: \.self) { e in
-                            Button { soundEffect = e } label: {
+                            Button {
+                                soundEffect = e
+                                player.applyPreset(e)
+                            } label: {
                                 HStack { Text(e); if soundEffect == e { Image(systemName: "checkmark") } }
                             }
                         }
@@ -115,12 +131,15 @@ struct PlayerView: View {
                     Spacer()
                     Menu {
                         ForEach(sleepOptions, id: \.self) { m in
-                            Button { sleepMinutes = m } label: {
+                            Button {
+                                sleepMinutes = m
+                                player.startSleepTimer(minutes: m)
+                            } label: {
                                 HStack { Text(m == 0 ? "关闭定时" : "\(m) 分钟后停止"); if sleepMinutes == m { Image(systemName: "checkmark") } }
                             }
                         }
                     } label: {
-                        ToolButton(icon: "moon", text: sleepMinutes == 0 ? "定时" : "\(sleepMinutes)分")
+                        ToolButton(icon: "moon", text: player.sleepDeadline == nil ? "定时" : "\(sleepMinutes)分")
                     }
                     Spacer()
                     Button { showQueue = true } label: { ToolButton(icon: "list.bullet", text: "队列") }
