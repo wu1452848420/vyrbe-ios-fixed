@@ -135,18 +135,36 @@ final class LXScriptStore: ObservableObject {
         }
     }
 
+    /// 读取本地 / iCloud 文件（会触发云端下载）
+    static func readCoordinated(_ url: URL) -> Data? {
+        let needsScope = url.startAccessingSecurityScopedResource()
+        defer { if needsScope { url.stopAccessingSecurityScopedResource() } }
+        var coordinated: Data?
+        var coordinationError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { target in
+            coordinated = try? Data(contentsOf: target)
+        }
+        if let coordinated, !coordinated.isEmpty { return coordinated }
+        // 兜底：普通读取 + 触发 iCloud 下载
+        if let fallback = try? Data(contentsOf: url), !fallback.isEmpty { return fallback }
+        try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+        return nil
+    }
+
     /// 导入本地文件：支持 .js 脚本、JSON 音源清单、以及 App 自己的 JSON 音源配置
     func importFile(_ url: URL) async {
         busy = true
         defer { busy = false }
-        let needsScope = url.startAccessingSecurityScopedResource()
-        defer { if needsScope { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else {
-            lastMessage = "读取文件失败"
+        let name = url.lastPathComponent
+        guard let data = LXScriptStore.readCoordinated(url) else {
+            lastMessage = "读不到 \(name)：文件可能还在 iCloud 云端。请先在「文件」里把它下载到本机（长按 → 下载），或者改用「添加订阅链接」直接填脚本地址。"
             return
         }
+        let head = String(decoding: data.prefix(400), as: UTF8.self)
+        // 有些 .txt 里放的就是脚本，按内容判断
+        let looksLikeScript = head.contains("lx.on") || head.contains("lx.request") || head.contains("function")
         // JS 脚本
-        if url.pathExtension.lowercased() == "js" {
+        if url.pathExtension.lowercased() == "js" || (url.pathExtension.lowercased() != "json" && looksLikeScript) {
             do {
                 let script = try addScript(code: String(decoding: data, as: UTF8.self), fallbackName: url.lastPathComponent)
                 lastMessage = "已导入：\(script.name)"
@@ -278,6 +296,14 @@ final class LXScriptStore: ObservableObject {
         return nil
     }
 
+    /// 取脚本的诊断信息
+    func debugSnapshot(_ script: LXScript) async -> (loadError: String?, logs: [String]) {
+        guard let code = self.code(for: script) else { return ("脚本文件丢失", []) }
+        let runtime = runtimes[script.id] ?? LXRuntime(code: code, name: script.name)
+        runtimes[script.id] = runtime
+        return await runtime.snapshot()
+    }
+
     /// 自检：用一首公开歌曲试跑脚本，方便判断脚本本身是否可用
     func selfTest(_ script: LXScript) async -> String {
         guard let code = self.code(for: script) else { return "脚本文件丢失，请重新导入" }
@@ -298,12 +324,15 @@ final class LXScriptStore: ObservableObject {
             "interval": "04:29",
             "source": "mg"
         ]
-        for type in LXScriptStore.qualityChain {
+        for type in ["128k"] {
             if let url = await runtime.musicURL(source: "mg", type: type, info: info) {
                 return "自检通过（\(type)）：\(String(url.prefix(48)))…"
             }
         }
-        return "自检失败：脚本没有返回可用地址"
+        let snapshot = await runtime.snapshot()
+        let tail = snapshot.logs.suffix(8).joined(separator: " ⟶ ")
+        lastMessage = tail
+        return "自检失败：脚本没有返回可用地址。日志：\(tail.isEmpty ? "（无输出）" : tail)"
     }
 
     // MARK: 工具
@@ -434,6 +463,8 @@ final class LXRuntime {
     private var pending: [String: CheckedContinuation<String?, Never>] = [:]
     private var seq = 0
     private(set) var loadError: String?
+    /// 脚本运行日志（最近 200 条），用于自检排错
+    private var logs: [String] = []
 
     init(code: String, name: String) {
         queue.sync { bootstrap(code: code, name: name) }
@@ -453,7 +484,7 @@ final class LXRuntime {
                 let infoData = (try? JSONSerialization.data(withJSONObject: info)) ?? Data("{}".utf8)
                 let infoJSON = String(data: infoData, encoding: .utf8) ?? "{}"
                 self.pending[ticket] = continuation
-                self.queue.asyncAfter(deadline: .now() + 30) { [weak self] in
+                self.queue.asyncAfter(deadline: .now() + 15) { [weak self] in
                     guard let self else { return }
                     if let waiting = self.pending.removeValue(forKey: ticket) {
                         waiting.resume(returning: nil)
@@ -466,6 +497,7 @@ final class LXRuntime {
                     return
                 }
                 invoke.call(withArguments: ["musicUrl", source, type, infoJSON, ticket])
+                self.pump()
             }
         }
     }
@@ -496,6 +528,11 @@ final class LXRuntime {
         let timerBlock: @convention(block) (String, Double) -> Void = { [weak self] ticket, milliseconds in
             self?.scheduleTimer(ticket: ticket, milliseconds: milliseconds)
         }
+        let logBlock: @convention(block) (String) -> Void = { [weak self] line in
+            guard let self else { return }
+            self.logs.append(line)
+            if self.logs.count > 200 { self.logs.removeFirst(self.logs.count - 200) }
+        }
         let randomBlock: @convention(block) (Int) -> [Int] = { count in
             var generator = SystemRandomNumberGenerator()
             return (0..<max(0, min(count, 1024))).map { _ in Int.random(in: 0...255, using: &generator) }
@@ -506,6 +543,7 @@ final class LXRuntime {
         ctx.setObject(unsafeBitCast(requestBlock, to: AnyObject.self), forKeyedSubscript: "__lxRequest" as NSString)
         ctx.setObject(unsafeBitCast(timerBlock, to: AnyObject.self), forKeyedSubscript: "__lxTimer" as NSString)
         ctx.setObject(unsafeBitCast(randomBlock, to: AnyObject.self), forKeyedSubscript: "__lxRandomBytes" as NSString)
+        ctx.setObject(unsafeBitCast(logBlock, to: AnyObject.self), forKeyedSubscript: "__lxLog" as NSString)
         ctx.setObject(name, forKeyedSubscript: "__lxScriptName" as NSString)
 
         ctx.evaluateScript(LXRuntime.shim)
@@ -518,9 +556,20 @@ final class LXRuntime {
             loadError = "脚本加载失败：\(exception.toString() ?? "")"
             return
         }
+        let bridge = ctx.evaluateScript("typeof __lxRequest + ',' + typeof __lxResolve + ',' + typeof __lxRequestDone")
+        logs.append("bridge: \(bridge?.toString() ?? "nil")")
         let hasHandler = ctx.evaluateScript("typeof __handlers['request'] === 'function'")
         if hasHandler?.toBool() != true {
             loadError = "脚本没有注册 request 回调"
+        }
+    }
+
+    /// 运行时诊断信息
+    func snapshot() async -> (loadError: String?, logs: [String]) {
+        await withCheckedContinuation { (continuation: CheckedContinuation<(loadError: String?, logs: [String]), Never>) in
+            queue.async {
+                continuation.resume(returning: (self.loadError, self.logs))
+            }
         }
     }
 
@@ -612,6 +661,12 @@ final class LXRuntime {
         guard let ctx = context else { return }
         let callback = ctx.objectForKeyedSubscript("__lxRequestDone")
         callback?.call(withArguments: [ticket, error ?? "", body ?? "{}"])
+        pump()
+    }
+
+    /// 推进一次 JS 入口，促使 Promise 的后续回调被执行
+    private func pump() {
+        _ = context?.evaluateScript("void 0")
     }
 
     private func scheduleTimer(ticket: String, milliseconds: Double) {
@@ -619,6 +674,7 @@ final class LXRuntime {
         queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
             guard let self, let ctx = self.context else { return }
             ctx.objectForKeyedSubscript("__lxFireTimer")?.call(withArguments: [ticket])
+            self.pump()
         }
     }
 
@@ -802,6 +858,7 @@ var lx = {
     if (typeof options === 'function') { callback = options; options = {}; }
     var ticket = String(++__reqSeq);
     __reqCbs[ticket] = callback;
+    __log('req ' + String(url).slice(0, 160));
     var payload = {};
     try { payload = JSON.parse(JSON.stringify(options || {})); } catch (e) { payload = {}; }
     __lxRequest(ticket, String(url), JSON.stringify(payload));
@@ -826,9 +883,10 @@ function __lxRequestDone(ticket, error, json) {
   var callback = __reqCbs[ticket];
   delete __reqCbs[ticket];
   if (!callback) { return; }
-  if (error) { callback(new Error(String(error))); return; }
+  if (error) { __log('req err ' + String(error).slice(0, 160)); callback(new Error(String(error))); return; }
   var response;
   try { response = JSON.parse(json); } catch (e) { callback(new Error('响应解析失败')); return; }
+  __log('resp ' + response.statusCode + ' len=' + (response.bytes ? response.bytes.length : 0));
   var bytes = new Uint8Array(response.bytes || []);
   response.bytes = bytes;
   response.raw = bytes;
@@ -845,6 +903,7 @@ function __lxInvoke(action, source, type, infoJSON, ticket) {
     action: action,
     info: action === 'musicUrl' ? { type: type, musicInfo: musicInfo } : { musicInfo: musicInfo }
   };
+  __log('invoke ' + source + '/' + action + '/' + type);
   var result;
   try {
     result = handler(payload);
@@ -853,13 +912,46 @@ function __lxInvoke(action, source, type, infoJSON, ticket) {
     return;
   }
   var promise = result && result.promise ? result.promise : result;
+  if (!promise || typeof promise.then !== 'function') {
+    var direct;
+    try { direct = JSON.stringify(promise === undefined ? null : promise); } catch (e) { direct = 'null'; }
+    __log('direct result');
+    __lxResolve(ticket, direct);
+    return;
+  }
+  __startPump(ticket);
   Promise.resolve(promise).then(function (value) {
+    __stopPump(ticket);
     var text;
     try { text = JSON.stringify(value === undefined ? null : value); } catch (e) { text = 'null'; }
+    __log('resolved ' + String(text).slice(0, 120));
     __lxResolve(ticket, text);
   }, function (error) {
-    __lxReject(ticket, String(error && error.message ? error.message : error));
+    __stopPump(ticket);
+    var message = String(error && error.message ? error.message : error);
+    __log('rejected ' + message.slice(0, 160));
+    __lxReject(ticket, message);
   });
+}
+
+var __pumps = {};
+
+function __startPump(ticket) {
+  if (__pumps[ticket]) { return; }
+  __pumps[ticket] = setInterval(function () { }, 150);
+}
+
+function __stopPump(ticket) {
+  if (__pumps[ticket]) {
+    clearInterval(__pumps[ticket]);
+    delete __pumps[ticket];
+  }
+}
+
+function __log(line) {
+  try {
+    if (typeof __lxLog === 'function') { __lxLog(String(line)); }
+  } catch (e) { }
 }
 
 function setTimeout(fn, ms) {
@@ -888,10 +980,10 @@ function __lxFireTimer(ticket) {
 }
 
 var console = {
-  log: function () { },
-  warn: function () { },
-  error: function () { },
-  info: function () { }
+  log: function () { __log(Array.prototype.slice.call(arguments).join(' ')); },
+  warn: function () { __log('warn: ' + Array.prototype.slice.call(arguments).join(' ')); },
+  error: function () { __log('error: ' + Array.prototype.slice.call(arguments).join(' ')); },
+  info: function () { __log(Array.prototype.slice.call(arguments).join(' ')); }
 };
 """#
 }
